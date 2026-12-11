@@ -136,8 +136,11 @@ class Dataset:
 
 @dataclass(frozen=True)
 class Reason:
+    """Why a rule fired. row is the cell's index, or None for the whole result."""
+
     rule: str
-    row: int
+    row: int | None
+    verdict: Verdict
     detail: str
 
 
