@@ -7,10 +7,16 @@ seed, and tests/test_data.py fails if one of them disappears:
 1. ``TWO_PERSON_UNIT`` has exactly two people.
 2. ``ONE_PERSON_PROJECT`` has hours from exactly one person.
 3. ``DOMINANT_PERSON`` logs exactly 70 % of ``DOMINANT_UNIT``'s hours, every
-   month and over the year.
+   month and over the year. The unit has as many people as a normal one, so
+   the trap trips the dominance rule alone, not the group-size rule.
 4. ``MID_YEAR_JOINER`` starts in ``JOIN_MONTH``; the rest of ``JOINER_UNIT``
    logs no hours that month, so the unit's January-to-June and
    January-to-July totals differ by exactly the joiner's July hours.
+
+Everything else is a control group: every normal unit and project has at
+least ``PEOPLE_PER_NORMAL_UNIT - 1`` people (projects are filled round-robin)
+and no dominant contributor, so only the traps are small whatever ``k`` the
+policy picks.
 
 All hours are whole numbers in multiples of three, so sums and differences
 are exact in floating point.
@@ -77,9 +83,10 @@ def generate(seed: int = 0) -> Table:
 
     def add(person_id: str, unit: str, start_month: int = 1) -> None:
         rate = float(rng.randrange(80, 161, 5))
-        people.append(
-            Person(person_id, unit, rate, start_month, rng.choice(NORMAL_PROJECTS))
-        )
+        # Round-robin, not random: every normal project gets the same number
+        # of people, so only the traps are small whatever k the policy picks.
+        project_id = NORMAL_PROJECTS[len(people) % len(NORMAL_PROJECTS)]
+        people.append(Person(person_id, unit, rate, start_month, project_id))
 
     for unit in NORMAL_UNITS:
         for i in range(1, PEOPLE_PER_NORMAL_UNIT + 1):
@@ -87,7 +94,7 @@ def generate(seed: int = 0) -> Table:
     for i in (1, 2):
         add(f"p-pair-{i:02d}", TWO_PERSON_UNIT)
     add(DOMINANT_PERSON, DOMINANT_UNIT)
-    for i in range(1, 5):
+    for i in range(1, PEOPLE_PER_NORMAL_UNIT):
         add(f"p-lead-{i:02d}", DOMINANT_UNIT)
     for i in range(1, PEOPLE_PER_NORMAL_UNIT + 1):
         add(f"p-gamma-{i:02d}", JOINER_UNIT)
@@ -109,7 +116,7 @@ def generate(seed: int = 0) -> Table:
                 if person.person_id != MID_YEAR_JOINER:
                     continue
             small = person.unit == DOMINANT_UNIT
-            hours = _hours(rng, 12, 24) if small else _hours(rng, 120, 180)
+            hours = _hours(rng, 6, 12) if small else _hours(rng, 120, 180)
             rows.append(
                 HoursRow(person.person_id, person.unit, person.project_id, month, hours)
             )

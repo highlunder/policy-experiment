@@ -13,7 +13,10 @@ from policy_engine.data import (
     JOINER_UNIT,
     MID_YEAR_JOINER,
     MONTHS,
+    NORMAL_PROJECTS,
+    NORMAL_UNITS,
     ONE_PERSON_PROJECT,
+    PEOPLE_PER_NORMAL_UNIT,
     TWO_PERSON_UNIT,
     Table,
     generate,
@@ -79,7 +82,7 @@ def test_trap_one_person_project(seed: int) -> None:
 def test_trap_dominant_person_has_seventy_percent(seed: int) -> None:
     table = generate(seed)
     year = hours_by_person(table, DOMINANT_UNIT)
-    assert len(year) == 5
+    assert len(year) == PEOPLE_PER_NORMAL_UNIT
     assert year[DOMINANT_PERSON] / sum(year.values()) == pytest.approx(0.70)
     for month in MONTHS:
         monthly = hours_by_person(table, DOMINANT_UNIT, [month])
@@ -101,3 +104,36 @@ def test_trap_mid_year_joiner_differencing(seed: int) -> None:
     joiner_july = through[MID_YEAR_JOINER]
     assert joiner_july > 0
     assert sum(through.values()) - sum(before.values()) == joiner_july
+
+
+# Controls: only the traps are small. These hold for any k up to
+# PEOPLE_PER_NORMAL_UNIT - 1 and any max_share above 2 / group size, so the
+# acceptance fixture can pick its values without rebuilding the data.
+
+
+def project_hours_by_person(table: Table, project_id: str) -> dict[str, float]:
+    total: defaultdict[str, float] = defaultdict(float)
+    for row in table.rows:
+        if row.project_id == project_id:
+            total[row.person_id] += row.hours
+    return dict(total)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_control_normal_units_are_large_and_undominated(seed: int) -> None:
+    table = generate(seed)
+    for unit in (*NORMAL_UNITS, JOINER_UNIT):
+        hours = hours_by_person(table, unit)
+        assert len(hours) >= PEOPLE_PER_NORMAL_UNIT
+        assert max(hours.values()) / sum(hours.values()) < 2 / len(hours)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_control_normal_projects_are_equal_sized_and_undominated(seed: int) -> None:
+    table = generate(seed)
+    sizes = {p: len(project_hours_by_person(table, p)) for p in NORMAL_PROJECTS}
+    assert max(sizes.values()) - min(sizes.values()) <= 1, sizes
+    assert min(sizes.values()) >= PEOPLE_PER_NORMAL_UNIT - 1
+    for project_id in NORMAL_PROJECTS:
+        hours = project_hours_by_person(table, project_id)
+        assert max(hours.values()) / sum(hours.values()) < 2 / len(hours)
