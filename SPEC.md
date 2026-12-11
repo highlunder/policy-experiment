@@ -27,7 +27,7 @@ analysis: "sum hours by unit" -> owner-side aggregation over the owner's data
                                  + the owner's Dataset declaration
                                  -> cells: value + contributions
                                  -> check(result, policy, dataset)
-                              <- the analyst sees the verdict only
+                              <- the analyst sees the verdict, and the values if SAFE
 ```
 
 ## Interface
@@ -45,8 +45,9 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision
   (`HOLD` or `VIOLATION`). One k and one `max_share` for all entity types.
 - **`Dataset`** — the protected entity types and their id columns, e.g. person → `person_id`.
 - **`Decision`** — the verdict and one reason per rule that fired, naming the row. **Two
-  views:** the data owner sees verdict and reasons; the analyst sees the verdict only, since
-  reasons naming rows are an oracle to probe with.
+  views:** the data owner sees verdict and reasons; the analyst sees the verdict, and the
+  values only when it is `SAFE`. Reasons naming rows never reach the analyst: they are an
+  oracle to probe with.
 
 Pure function, no I/O, no network. Plain dataclasses; type hints throughout.
 
@@ -55,7 +56,8 @@ Pure function, no I/O, no network. Plain dataclasses; type hints throughout.
 - **`n(entity)`** — distinct ids of that entity with a non-zero part. Rows are not people:
   the hours table has one row per person, project and month.
 - **`largest_share(entity)`** — the biggest id's part divided by the total, on absolute values.
-- **Strictest wins** — the smallest `n` and the largest share over all entity types decide.
+- **Strictest wins** — the smallest `n` and the largest share decide, taken over every entity
+  type the `Dataset` declares and every type present in the cell's contributions.
 - **By statistic** — *count*: each id's part is what it adds to the count (1 per person when
   counting people; lines per person when counting rows, and `n` is still distinct people).
   *sum, mean*: both rules; for a mean, on the sum behind it. *max, min*: not supported, since
@@ -69,9 +71,16 @@ Example: a unit with 700, 100, 80, 70 and 50 hours → total 1000, `n` = 5, larg
 ## Rules, in order
 
 1. **Forbidden columns.** Any released column in `forbidden_columns` → `VIOLATION`.
-2. **Fail closed.** A cell with no contributions, or without a protected entity type the
-   `Dataset` declares, → `VIOLATION`. So is an invalid policy (k < 1, `max_share` outside
-   (0, 1], `on_small_group` not `HOLD`/`VIOLATION`).
+2. **Fail closed.** → `VIOLATION` for any of:
+   - a cell with no contributions, or without a protected entity type the `Dataset` declares;
+   - a value or part that is not finite (NaN or infinite: NaN compares false with every
+     threshold, so it would pass rules 3 and 4);
+   - a statistic other than `count`, `sum` or `mean`;
+   - an invalid policy (k < 1, `max_share` outside (0, 1], `on_small_group` not
+     `HOLD`/`VIOLATION`) or an empty `Dataset` declaration.
+
+   `Cell` and `Dataset` already refuse most of these when constructed; the engine checks
+   them again, since cells can be built by hand (see the same-process limitation).
 3. **Minimum group size.** Any cell with `n < min_group_size` for some entity → `on_small_group`.
 4. **Dominance.** Any cell where some entity's largest share exceeds `max_share` → `HOLD`.
 5. Otherwise `SAFE`. The worst verdict over all cells wins.
@@ -101,16 +110,16 @@ four traps built in on purpose:
 The last test is meant to pass with the wrong answer: a stateless check cannot see
 differencing. It stays as a marked known limitation until question 3 is decided.
 
-## Decided
-
-1. **Who computes `n` and the shares:** the data owner's side, from the data (see above).
-2. **Who sees the reasons:** the data owner; the analyst sees the verdict only.
-
 ## Open questions (for the pair to decide)
 
-1. **k and the dominance share** — fixed per dataset, or per kind of question?
-2. **Differencing** — add memory across a session's releases, or accept it as out of scope?
+1. **Who computes `n` and the shares** — **decided:** the data owner's side, from the data
+   (see "Who provides what").
+2. **k and the dominance share** — fixed per dataset, or per kind of question?
+3. **Differencing** — add memory across a session's releases, or accept it as out of scope?
    Out of scope for now.
+
+Also decided: **who sees the reasons** — the data owner; the analyst sees the verdict, and the
+values only when `SAFE`.
 
 ## Known limitations
 
