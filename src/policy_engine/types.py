@@ -105,6 +105,16 @@ class Result:
     columns: tuple[str, ...]
     cells: tuple[Cell, ...]
 
+    def __post_init__(self) -> None:
+        """A string is iterable: left alone, rule 1 would see single letters."""
+        if isinstance(self.columns, str):
+            raise TypeError("columns must be a sequence of names, not one string")
+        columns = tuple(_text(column, "column") for column in self.columns)
+        if len(columns) != len(set(columns)):
+            raise ValueError(f"duplicate column in {columns}")
+        object.__setattr__(self, "columns", columns)
+        object.__setattr__(self, "cells", tuple(self.cells))
+
 
 @dataclass(frozen=True)
 class Policy:

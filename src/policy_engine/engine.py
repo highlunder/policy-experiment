@@ -13,9 +13,10 @@ _RULE_ORDER = {FORBIDDEN_COLUMN: 1, FAIL_CLOSED: 2, MIN_GROUP_SIZE: 3, DOMINANCE
 
 def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
     problems = [*policy_problems(policy), *dataset_problems(dataset)]
-    if not isinstance(result, Result):
-        problems.append(f"not a Result: {type(result).__name__}")
-    if problems:
+    rebuilt = _rebuilt_result(result)
+    if isinstance(rebuilt, str):
+        problems.append(rebuilt)
+    if problems or isinstance(rebuilt, str):
         return Decision(
             Verdict.VIOLATION,
             tuple(
@@ -26,10 +27,10 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
 
     reasons = [
         Reason(FORBIDDEN_COLUMN, None, Verdict.VIOLATION, f"column {column!r}")
-        for column in sorted(set(result.columns) & set(policy.forbidden_columns))
+        for column in sorted(set(rebuilt.columns) & set(policy.forbidden_columns))
     ]
     declared = dataset.entity_types()
-    for row, cell in enumerate(result.cells):
+    for row, cell in enumerate(rebuilt.cells):
         checked = _validated(cell, declared)
         if isinstance(checked, str):
             reasons.append(Reason(FAIL_CLOSED, row, Verdict.VIOLATION, checked))
@@ -38,6 +39,16 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
     reasons.sort(key=lambda r: (_RULE_ORDER[r.rule], -1 if r.row is None else r.row))
     verdict = max((reason.verdict for reason in reasons), default=Verdict.SAFE)
     return Decision(verdict, tuple(reasons))
+
+
+def _rebuilt_result(result: object) -> Result | str:
+    """Rebuild the result, so its invariants hold even if it was changed."""
+    if not isinstance(result, Result):
+        return f"not a Result: {type(result).__name__}"
+    try:
+        return Result(columns=result.columns, cells=result.cells)
+    except (TypeError, ValueError) as error:
+        return f"invalid result: {error}"
 
 
 def _validated(cell: object, declared: frozenset[str]) -> Cell | str:

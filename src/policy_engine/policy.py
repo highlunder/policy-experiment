@@ -35,8 +35,11 @@ def policy_problems(policy: object) -> tuple[str, ...]:
 
 
 def dataset_problems(dataset: object) -> tuple[str, ...]:
+    """Rebuild the declaration, so its invariants hold even if it was changed."""
     if not isinstance(dataset, Dataset):
         return (f"not a Dataset: {type(dataset).__name__}",)
-    if not dataset.protected_entities:
-        return ("the dataset declares no protected entity",)
+    try:
+        Dataset(name=dataset.name, protected_entities=dataset.protected_entities)
+    except (TypeError, ValueError) as error:
+        return (f"invalid dataset: {error}",)
     return ()

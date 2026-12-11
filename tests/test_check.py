@@ -224,7 +224,7 @@ def test_an_empty_dataset_declaration_fails_closed(policy: Policy) -> None:
     object.__setattr__(empty, "protected_entities", ())
     decision = check(result(cell("A", EVEN)), policy, empty)
     assert decision.verdict is Verdict.VIOLATION
-    assert "no protected entity" in decision.reasons[0].detail
+    assert "at least one protected entity" in decision.reasons[0].detail
 
 
 def test_rules_combine_in_order_with_the_worst_verdict(
@@ -277,3 +277,42 @@ def test_the_analyst_sees_the_verdict_only(policy: Policy, dataset: Dataset) -> 
 def test_check_is_deterministic(policy: Policy, dataset: Dataset) -> None:
     released = result(cell("A", EVEN), cell("B", people(70, 10, 10, 10)))
     assert check(released, policy, dataset) == check(released, policy, dataset)
+
+
+def test_a_string_for_columns_is_refused_not_split_into_letters(
+    policy: Policy, dataset: Dataset
+) -> None:
+    with pytest.raises(TypeError, match="columns must be"):
+        Result(columns="person_id", cells=(cell("A", EVEN),))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    ["person_id", ("unit", 7), ("unit", "unit")],
+    ids=["string", "non-string", "duplicate"],
+)
+def test_a_tampered_result_fails_closed(
+    policy: Policy, dataset: Dataset, columns: object
+) -> None:
+    released = result(cell("A", EVEN))
+    object.__setattr__(released, "columns", columns)
+    decision = check(released, policy, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FAIL_CLOSED, None)
+
+
+def test_result_normalises_lists_to_tuples() -> None:
+    released = Result(columns=["unit", "hours"], cells=[cell("A", EVEN)])  # type: ignore[arg-type]
+    assert released.columns == ("unit", "hours")
+    assert isinstance(released.cells, tuple)
+    assert hash(released) == hash(result(cell("A", EVEN)))
+
+
+def test_a_tampered_dataset_fails_closed(policy: Policy, dataset: Dataset) -> None:
+    object.__setattr__(
+        dataset, "protected_entities", (("person", "person_id"), ("person", "x"))
+    )
+    decision = check(result(cell("A", EVEN)), policy, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert "duplicate" in decision.reasons[0].detail
