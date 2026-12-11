@@ -10,17 +10,21 @@ Stat = Literal["count", "sum", "mean"]
 STATS: frozenset[str] = frozenset(get_args(Stat))
 
 
+# Messages name the field and the type, never the value: they can end up in
+# a Reason, and a value here may be a contributor's id or part.
+
+
 def _finite(number: object, what: str) -> float:
     if isinstance(number, bool) or not isinstance(number, int | float):
-        raise TypeError(f"{what} must be a number, got {number!r}")
+        raise TypeError(f"{what} must be a number, got {type(number).__name__}")
     if not math.isfinite(number):
-        raise ValueError(f"{what} must be finite, got {number!r}")
+        raise ValueError(f"{what} must be finite")
     return float(number)
 
 
 def _text(item: object, what: str) -> str:
     if not isinstance(item, str):
-        raise TypeError(f"{what} must be a string, got {item!r}")
+        raise TypeError(f"{what} must be a string, got {type(item).__name__}")
     return item
 
 
@@ -50,7 +54,7 @@ class Cell:
     def __post_init__(self) -> None:
         """Normalise to sorted tuples and refuse what would make a check fail open."""
         if self.stat not in STATS:
-            raise ValueError(f"stat must be one of {sorted(STATS)}, got {self.stat!r}")
+            raise ValueError(f"stat must be one of {sorted(STATS)}")
         contributions = tuple(
             sorted(
                 (

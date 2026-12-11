@@ -316,3 +316,37 @@ def test_a_tampered_dataset_fails_closed(policy: Policy, dataset: Dataset) -> No
     decision = check(result(cell("A", EVEN)), policy, dataset)
     assert decision.verdict is Verdict.VIOLATION
     assert "duplicate" in decision.reasons[0].detail
+
+
+@pytest.mark.parametrize(
+    "contributions",
+    [
+        (("person", 4711, 10.0),),
+        (("person", "id-4711", math.nan),),
+        (("person", "id-4711", "10"),),
+    ],
+    ids=["non-string-id", "nan-part", "string-part"],
+)
+def test_a_reason_never_carries_an_id_or_a_value(
+    policy: Policy, dataset: Dataset, contributions: tuple[object, ...]
+) -> None:
+    decision = check(
+        result(tampered(cell("A", EVEN), contributions=contributions)),
+        policy,
+        dataset,
+    )
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert "4711" not in reason.detail
+    assert "nan" not in reason.detail
+    assert "'10'" not in reason.detail
+
+
+@pytest.mark.parametrize("not_a_verdict", [True, 1, 2], ids=["True", "1", "2"])
+def test_on_small_group_must_be_a_verdict_not_an_equal_int(
+    policy: Policy, dataset: Dataset, not_a_verdict: object
+) -> None:
+    invalid = dataclasses.replace(policy, on_small_group=not_a_verdict)  # type: ignore[arg-type]
+    decision = check(result(cell("A", EVEN)), invalid, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert all(type(r.verdict) is Verdict for r in decision.reasons)

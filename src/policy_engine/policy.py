@@ -22,7 +22,9 @@ def policy_problems(policy: object) -> tuple[str, ...]:
         or not 0 < share <= 1
     ):
         problems.append(f"max_share must be in (0, 1], got {share!r}")
-    if policy.on_small_group not in SMALL_GROUP_VERDICTS:
+    small_group = policy.on_small_group
+    # Verdict is an IntEnum, so True, 1 and 2 compare equal to HOLD/VIOLATION.
+    if not isinstance(small_group, Verdict) or small_group not in SMALL_GROUP_VERDICTS:
         problems.append(
             f"on_small_group must be HOLD or VIOLATION, got {policy.on_small_group!r}"
         )
