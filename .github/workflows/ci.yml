@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install tools
+        run: python -m pip install pytest ruff
+
+      # Until the first code lands there is no pyproject.toml to install.
+      - name: Install project
+        if: hashFiles('pyproject.toml') != ''
+        run: python -m pip install -e .
+
+      - name: Lint
+        run: ruff check .
+
+      # pytest exits 5 when it collects no tests; before the first code
+      # lands that is expected, so only that code is let through.
+      - name: Test
+        run: |
+          status=0
+          python -m pytest || status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "No tests collected yet."
+            exit 0
+          fi
+          exit "$status"
