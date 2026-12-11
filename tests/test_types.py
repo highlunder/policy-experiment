@@ -1,4 +1,5 @@
 import dataclasses
+import math
 
 import pytest
 
@@ -78,3 +79,68 @@ def test_analyst_view_carries_no_reasons() -> None:
     view = decision.for_analyst()
     assert view.verdict is Verdict.HOLD
     assert [field.name for field in dataclasses.fields(view)] == ["verdict"]
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_cell_refuses_a_non_finite_part(bad: float) -> None:
+    with pytest.raises(ValueError, match="part must be finite"):
+        Cell.of({"unit": "A"}, 2.0, "sum", {"person": {"a": bad, "b": 1.0, "c": 1.0}})
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_cell_refuses_a_non_finite_value(bad: float) -> None:
+    with pytest.raises(ValueError, match="value must be finite"):
+        Cell.of({"unit": "A"}, bad, "sum", {"person": {"a": 1.0}})
+
+
+def test_cell_refuses_a_non_numeric_part() -> None:
+    with pytest.raises(TypeError, match="part must be a number"):
+        Cell(key=(), value=1.0, stat="sum", contributions=(("person", "a", True),))
+
+
+@pytest.mark.parametrize("stat", ["max", "min", "median", ""])
+def test_cell_refuses_an_unsupported_statistic(stat: str) -> None:
+    with pytest.raises(ValueError, match="stat must be one of"):
+        Cell.of({"unit": "A"}, 1.0, stat, {"person": {"a": 1.0}})  # type: ignore[arg-type]
+
+
+def test_direct_constructor_normalises_lists_to_sorted_tuples() -> None:
+    direct = Cell(
+        key=[("unit", "A")],  # type: ignore[arg-type]
+        value=3,
+        stat="sum",
+        contributions=[("person", "y", 2.0), ("person", "x", 1)],  # type: ignore[arg-type]
+    )
+    assert direct == Cell.of(
+        {"unit": "A"}, 3.0, "sum", {"person": {"x": 1.0, "y": 2.0}}
+    )
+    assert hash(direct) == hash(
+        Cell.of({"unit": "A"}, 3.0, "sum", {"person": {"x": 1, "y": 2}})
+    )
+
+
+def test_cell_refuses_a_duplicate_contributor() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        Cell(
+            key=(),
+            value=2.0,
+            stat="sum",
+            contributions=(("person", "a", 1.0), ("person", "a", 1.0)),
+        )
+
+
+def test_cell_refuses_a_duplicate_key_column() -> None:
+    with pytest.raises(ValueError, match="duplicate name in key"):
+        Cell(
+            key=(("unit", "A"), ("unit", "B")), value=1.0, stat="sum", contributions=()
+        )
+
+
+def test_dataset_refuses_an_empty_declaration() -> None:
+    with pytest.raises(ValueError, match="at least one protected entity"):
+        Dataset.of("hours", {})
+
+
+def test_dataset_refuses_a_duplicate_entity_type() -> None:
+    with pytest.raises(ValueError, match="duplicate name"):
+        Dataset("hours", (("person", "person_id"), ("person", "employee_no")))
