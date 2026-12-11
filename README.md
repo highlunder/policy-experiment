@@ -5,4 +5,5 @@ decide whether the result may be released (`SAFE`, `HOLD` or `VIOLATION`). Synth
 
 See [`SPEC.md`](SPEC.md) for the rules, the data, the tests and the open questions.
 
-Status: spec only; no code yet.
+Status: shared types in `src/policy_engine/`; the rules and the synthetic data are in
+progress (see the plan in issue #3).

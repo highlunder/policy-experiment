@@ -1,4 +1,4 @@
-# Toy output-policy engine — one-page spec
+# Toy output-policy engine — spec
 
 A deliberately small engine for pair work: it decides whether an analysis result may be
 released, given a policy the data owner wrote. Written from scratch; synthetic data only.
@@ -14,28 +14,76 @@ leaves, the engine checks it against the data owner's policy and returns one ver
 | `HOLD` | A person must look before it is released |
 | `VIOLATION` | Do not release |
 
+## Who provides what
+
+| Party | Provides |
+|---|---|
+| **Analysis** (untrusted) | Only *what* to aggregate: group-by columns, a measure, a statistic. Never `n`, shares or contributor lists |
+| **Data owner** (trusted) | The `Policy`; the `Dataset` declaration (protected entity types and their id columns); the aggregation that turns the owner's data into cells, run next to the data |
+| **Engine** | `check()`: a pure function over the owner-side cells and the owner's policy |
+
+```
+analysis: "sum hours by unit" -> owner-side aggregation over the owner's data
+                                 + the owner's Dataset declaration
+                                 -> cells: value + contributions
+                                 -> check(result, policy, dataset)
+                              <- the analyst sees the verdict, and the values if SAFE
+```
+
 ## Interface
 
 ```python
-def check(result: Result, policy: Policy) -> Decision
+def check(result: Result, policy: Policy, dataset: Dataset) -> Decision
 ```
 
-- **`Result`** — the rows the analysis wants to release (column name → value), plus, per row,
-  the **group size** (`n`: how many distinct people stand behind the row) and the **largest
-  share** one person contributes to the row's value. The analysis reports these alongside the
-  result; whether the engine may trust them is open question 1.
-- **`Policy`** — `forbidden_columns: set[str]`, `min_group_size: int` (k),
-  `max_share: float` (dominance), `on_small_group: "HOLD" | "VIOLATION"`.
-- **`Decision`** — the verdict, plus one reason per rule that fired, naming the row.
+- **`Cell`** — one released row: its group key, value and statistic (`count`, `sum` or
+  `mean`), plus its **contributions**: protected entity type → id → that id's summed part.
+  Contributions are never released. Immutable and hashable (stored as sorted tuples).
+- **`Result`** — the released column names and the cells. Built by the owner-side
+  aggregation, never by the analysis.
+- **`Policy`** — `forbidden_columns`, `min_group_size` (k), `max_share`, `on_small_group`
+  (`HOLD` or `VIOLATION`). One k and one `max_share` for all entity types.
+- **`Dataset`** — the protected entity types and their id columns, e.g. person → `person_id`.
+- **`Decision`** — the verdict and one reason per rule that fired, naming the row. **Two
+  views:** the data owner sees verdict and reasons; the analyst sees the verdict, and the
+  values only when it is `SAFE`. Reasons naming rows never reach the analyst: they are an
+  oracle to probe with.
 
 Pure function, no I/O, no network. Plain dataclasses; type hints throughout.
 
+## `n` and the shares
+
+- **`n(entity)`** — distinct ids of that entity with a non-zero part. Rows are not people:
+  the hours table has one row per person, project and month.
+- **`largest_share(entity)`** — the biggest id's part divided by the total, on absolute values.
+- **Strictest wins** — the smallest `n` and the largest share decide, taken over every entity
+  type the `Dataset` declares and every type present in the cell's contributions.
+- **By statistic** — *count*: each id's part is what it adds to the count (1 per person when
+  counting people; lines per person when counting rows, and `n` is still distinct people).
+  *sum, mean*: both rules; for a mean, on the sum behind it. *max, min*: not supported, since
+  each is one id's value.
+- **Profit per project** — profit = revenue − the sum of cost. The contributions are each
+  person's cost; revenue belongs to the project and to no protected entity. If customers or
+  funders become protected entities, revenue attributes to them.
+
+Example: a unit with 700, 100, 80, 70 and 50 hours → total 1000, `n` = 5, largest share 0.70.
+
 ## Rules, in order
 
-1. **Forbidden columns.** Any column in `forbidden_columns` → `VIOLATION`.
-2. **Minimum group size.** Any row with `n < min_group_size` → `on_small_group`.
-3. **Dominance.** Any row where one person's share exceeds `max_share` → `HOLD`.
-4. Otherwise `SAFE`. The worst verdict over all rows wins.
+1. **Forbidden columns.** Any released column in `forbidden_columns` → `VIOLATION`.
+2. **Fail closed.** → `VIOLATION` for any of:
+   - a cell with no contributions, or without a protected entity type the `Dataset` declares;
+   - a value or part that is not finite (NaN or infinite: NaN compares false with every
+     threshold, so it would pass rules 3 and 4);
+   - a statistic other than `count`, `sum` or `mean`;
+   - an invalid policy (k < 1, `max_share` outside (0, 1], `on_small_group` not
+     `HOLD`/`VIOLATION`) or an empty `Dataset` declaration.
+
+   `Cell` and `Dataset` already refuse most of these when constructed; the engine checks
+   them again, since cells can be built by hand (see the same-process limitation).
+3. **Minimum group size.** Any cell with `n < min_group_size` for some entity → `on_small_group`.
+4. **Dominance.** Any cell where some entity's largest share exceeds `max_share` → `HOLD`.
+5. Otherwise `SAFE`. The worst verdict over all cells wins.
 
 ## Synthetic data and the traps
 
@@ -64,10 +112,21 @@ differencing. It stays as a marked known limitation until question 3 is decided.
 
 ## Open questions (for the pair to decide)
 
-1. **Who computes `n` and the shares** — the analysis (fast, but then the engine trusts it) or
-   the engine (needs access to the data)?
+1. **Who computes `n` and the shares** — **decided:** the data owner's side, from the data
+   (see "Who provides what").
 2. **k and the dominance share** — fixed per dataset, or per kind of question?
 3. **Differencing** — add memory across a session's releases, or accept it as out of scope?
+   Out of scope for now.
+
+Also decided: **who sees the reasons** — the data owner; the analyst sees the verdict, and the
+values only when `SAFE`.
+
+## Known limitations
+
+- **Differencing** — see the last acceptance test.
+- **Same process** — if analysis code and the aggregation share one Python process, the
+  analysis can build cells by hand or patch the aggregation. Immutable cells narrow this but
+  do not close it; the real fix is a process or sandbox boundary.
 
 ## Out of scope
 
