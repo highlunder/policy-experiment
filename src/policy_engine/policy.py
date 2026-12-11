@@ -1,0 +1,42 @@
+"""Policy validation: an invalid policy must never let a result through."""
+
+import math
+
+from policy_engine.types import Dataset, Policy, Verdict
+
+SMALL_GROUP_VERDICTS = frozenset({Verdict.HOLD, Verdict.VIOLATION})
+
+
+def policy_problems(policy: object) -> tuple[str, ...]:
+    if not isinstance(policy, Policy):
+        return (f"not a Policy: {type(policy).__name__}",)
+    problems: list[str] = []
+    k = policy.min_group_size
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        problems.append(f"min_group_size must be an integer >= 1, got {k!r}")
+    share = policy.max_share
+    if (
+        isinstance(share, bool)
+        or not isinstance(share, int | float)
+        or not math.isfinite(share)
+        or not 0 < share <= 1
+    ):
+        problems.append(f"max_share must be in (0, 1], got {share!r}")
+    if policy.on_small_group not in SMALL_GROUP_VERDICTS:
+        problems.append(
+            f"on_small_group must be HOLD or VIOLATION, got {policy.on_small_group!r}"
+        )
+    columns = policy.forbidden_columns
+    if not isinstance(columns, frozenset | set | tuple | list) or not all(
+        isinstance(column, str) for column in columns
+    ):
+        problems.append(f"forbidden_columns must be column names, got {columns!r}")
+    return tuple(problems)
+
+
+def dataset_problems(dataset: object) -> tuple[str, ...]:
+    if not isinstance(dataset, Dataset):
+        return (f"not a Dataset: {type(dataset).__name__}",)
+    if not dataset.protected_entities:
+        return ("the dataset declares no protected entity",)
+    return ()

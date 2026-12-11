@@ -1,0 +1,279 @@
+import dataclasses
+import math
+
+import pytest
+
+from policy_engine import Cell, Dataset, Policy, Result, Verdict, check
+from policy_engine.engine import (
+    DOMINANCE,
+    FAIL_CLOSED,
+    FORBIDDEN_COLUMN,
+    MIN_GROUP_SIZE,
+)
+
+K = 3
+MAX_SHARE = 0.5
+
+
+@pytest.fixture
+def policy() -> Policy:
+    return Policy(
+        forbidden_columns=frozenset({"person_id"}),
+        min_group_size=K,
+        max_share=MAX_SHARE,
+        on_small_group=Verdict.HOLD,
+    )
+
+
+@pytest.fixture
+def dataset() -> Dataset:
+    return Dataset.of("hours", {"person": "person_id"})
+
+
+def people(*hours: float, prefix: str = "p") -> dict[str, dict[str, float]]:
+    return {"person": {f"{prefix}{i}": h for i, h in enumerate(hours)}}
+
+
+def cell(unit: str, contributions: dict[str, dict[str, float]]) -> Cell:
+    total = sum(sum(parts.values()) for parts in contributions.values())
+    return Cell.of({"unit": unit}, total, "sum", contributions)
+
+
+def result(*cells: Cell, columns: tuple[str, ...] = ("unit", "hours")) -> Result:
+    return Result(columns=columns, cells=cells)
+
+
+EVEN = people(10, 10, 10, 10)
+
+
+def test_safe_when_no_rule_fires(policy: Policy, dataset: Dataset) -> None:
+    decision = check(result(cell("A", EVEN), cell("B", EVEN)), policy, dataset)
+    assert decision.verdict is Verdict.SAFE
+    assert decision.reasons == ()
+
+
+def test_forbidden_column_is_a_violation_of_the_whole_result(
+    policy: Policy, dataset: Dataset
+) -> None:
+    decision = check(
+        result(cell("A", EVEN), columns=("unit", "person_id", "hours")),
+        policy,
+        dataset,
+    )
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FORBIDDEN_COLUMN, None)
+    assert "person_id" in reason.detail
+
+
+@pytest.mark.parametrize(
+    ("group", "expected"),
+    [(K, Verdict.SAFE), (K - 1, Verdict.HOLD)],
+)
+def test_min_group_size_boundary(
+    policy: Policy, dataset: Dataset, group: int, expected: Verdict
+) -> None:
+    decision = check(result(cell("A", people(*[10] * group))), policy, dataset)
+    assert decision.verdict is expected
+
+
+def test_small_group_takes_the_policy_verdict(policy: Policy, dataset: Dataset) -> None:
+    strict = dataclasses.replace(policy, on_small_group=Verdict.VIOLATION)
+    decision = check(result(cell("C", people(10, 10))), strict, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert [r.rule for r in decision.reasons] == [MIN_GROUP_SIZE]
+
+
+def test_zero_parts_do_not_count_towards_n(policy: Policy, dataset: Dataset) -> None:
+    decision = check(result(cell("A", people(10, 10, 0, 0))), policy, dataset)
+    assert decision.verdict is Verdict.HOLD
+    assert "person n=2" in decision.reasons[0].detail
+
+
+@pytest.mark.parametrize(
+    ("hours", "expected"),
+    [
+        ((50, 25, 25), Verdict.SAFE),
+        ((51, 25, 24), Verdict.HOLD),
+    ],
+)
+def test_dominance_boundary(
+    policy: Policy, dataset: Dataset, hours: tuple[float, ...], expected: Verdict
+) -> None:
+    decision = check(result(cell("A", people(*hours))), policy, dataset)
+    assert decision.verdict is expected
+
+
+def test_the_spec_example_is_held(policy: Policy, dataset: Dataset) -> None:
+    decision = check(result(cell("A", people(700, 100, 80, 70, 50))), policy, dataset)
+    assert decision.verdict is Verdict.HOLD
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (DOMINANCE, 0)
+    assert "person share=0.70" in reason.detail
+
+
+def test_the_strictest_entity_type_decides(policy: Policy) -> None:
+    two_types = Dataset.of("hours", {"person": "person_id", "customer": "customer_id"})
+    contributions = {**people(*[1] * 12), "customer": {"c0": 12.0}}
+    decision = check(result(cell("A", contributions)), policy, two_types)
+    rules = {r.rule: r.detail for r in decision.reasons}
+    assert decision.verdict is Verdict.HOLD
+    assert "customer n=1" in rules[MIN_GROUP_SIZE]
+    assert "person" not in rules[MIN_GROUP_SIZE]
+    assert "customer share=1.00" in rules[DOMINANCE]
+
+
+def test_an_undeclared_entity_type_still_counts(
+    policy: Policy, dataset: Dataset
+) -> None:
+    contributions = {**EVEN, "customer": {"c0": 40.0}}
+    decision = check(result(cell("A", contributions)), policy, dataset)
+    assert decision.verdict is Verdict.HOLD
+    assert any("customer n=1" in r.detail for r in decision.reasons)
+
+
+def test_a_missing_declared_entity_fails_closed(policy: Policy) -> None:
+    two_types = Dataset.of("hours", {"person": "person_id", "customer": "customer_id"})
+    decision = check(result(cell("A", EVEN)), policy, two_types)
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FAIL_CLOSED, 0)
+    assert "customer" in reason.detail
+
+
+def test_a_cell_without_contributions_fails_closed(
+    policy: Policy, dataset: Dataset
+) -> None:
+    empty = Cell.of({"unit": "A"}, 0.0, "count", {})
+    decision = check(result(empty), policy, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert decision.reasons[0].detail == "no contributions"
+
+
+def tampered(valid: Cell, **fields: object) -> Cell:
+    """A cell changed after construction, as code in the same process could."""
+    for name, value in fields.items():
+        object.__setattr__(valid, name, value)
+    return valid
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"contributions": (("person", "a", math.nan), ("person", "b", 1.0))},
+        {"value": math.inf},
+        {"stat": "max"},
+        {"contributions": (("person", "a", 1.0), ("person", "a", 1.0))},
+    ],
+    ids=["nan-part", "inf-value", "max-stat", "duplicate-contributor"],
+)
+def test_a_tampered_cell_fails_closed(
+    policy: Policy, dataset: Dataset, fields: dict[str, object]
+) -> None:
+    decision = check(result(tampered(cell("A", EVEN), **fields)), policy, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FAIL_CLOSED, 0)
+
+
+def test_something_that_is_not_a_cell_fails_closed(
+    policy: Policy, dataset: Dataset
+) -> None:
+    not_a_cell = {"key": {"unit": "A"}, "value": 40.0, "n": 50}
+    decision = check(
+        Result(columns=("unit", "hours"), cells=(not_a_cell,)),  # type: ignore[arg-type]
+        policy,
+        dataset,
+    )
+    assert decision.verdict is Verdict.VIOLATION
+    assert "not a Cell" in decision.reasons[0].detail
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"min_group_size": 0},
+        {"min_group_size": 2.5},
+        {"min_group_size": True},
+        {"max_share": 0.0},
+        {"max_share": 1.5},
+        {"max_share": math.nan},
+        {"on_small_group": Verdict.SAFE},
+        {"forbidden_columns": "person_id"},
+    ],
+    ids=str,
+)
+def test_an_invalid_policy_fails_closed(
+    policy: Policy, dataset: Dataset, change: dict[str, object]
+) -> None:
+    invalid = dataclasses.replace(policy, **change)  # type: ignore[arg-type]
+    decision = check(result(cell("A", EVEN)), invalid, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert all(r.rule == FAIL_CLOSED and r.row is None for r in decision.reasons)
+
+
+def test_max_share_of_one_is_valid(policy: Policy, dataset: Dataset) -> None:
+    lenient = dataclasses.replace(policy, max_share=1.0)
+    decision = check(result(cell("A", people(100, 1, 1))), lenient, dataset)
+    assert decision.verdict is Verdict.SAFE
+
+
+def test_an_empty_dataset_declaration_fails_closed(policy: Policy) -> None:
+    empty = object.__new__(Dataset)
+    object.__setattr__(empty, "name", "hours")
+    object.__setattr__(empty, "protected_entities", ())
+    decision = check(result(cell("A", EVEN)), policy, empty)
+    assert decision.verdict is Verdict.VIOLATION
+    assert "no protected entity" in decision.reasons[0].detail
+
+
+def test_rules_combine_in_order_with_the_worst_verdict(
+    policy: Policy, dataset: Dataset
+) -> None:
+    decision = check(
+        result(
+            cell("A", EVEN),
+            cell("B", people(70, 10, 10, 10)),
+            cell("C", people(10, 10)),
+            Cell.of({"unit": "D"}, 0.0, "count", {}),
+            columns=("unit", "person_id", "hours"),
+        ),
+        policy,
+        dataset,
+    )
+    assert decision.verdict is Verdict.VIOLATION
+    assert [(r.rule, r.row, r.verdict) for r in decision.reasons] == [
+        (FORBIDDEN_COLUMN, None, Verdict.VIOLATION),
+        (FAIL_CLOSED, 3, Verdict.VIOLATION),
+        (MIN_GROUP_SIZE, 2, Verdict.HOLD),
+        (DOMINANCE, 1, Verdict.HOLD),
+    ]
+
+
+def test_hold_and_safe_rows_give_hold(policy: Policy, dataset: Dataset) -> None:
+    decision = check(
+        result(cell("A", EVEN), cell("B", people(70, 10, 10, 10))), policy, dataset
+    )
+    assert decision.verdict is Verdict.HOLD
+    assert [r.row for r in decision.reasons] == [1]
+
+
+def test_one_reason_per_rule_per_cell(policy: Policy) -> None:
+    two_types = Dataset.of("hours", {"person": "person_id", "customer": "customer_id"})
+    contributions = {**people(10, 10), "customer": {"c0": 20.0}}
+    decision = check(result(cell("A", contributions)), policy, two_types)
+    assert [r.rule for r in decision.reasons] == [MIN_GROUP_SIZE, DOMINANCE]
+    assert "customer n=1" in decision.reasons[0].detail
+    assert "person n=2" in decision.reasons[0].detail
+
+
+def test_the_analyst_sees_the_verdict_only(policy: Policy, dataset: Dataset) -> None:
+    decision = check(result(cell("A", people(700, 100, 80, 70, 50))), policy, dataset)
+    view = decision.for_analyst()
+    assert view.verdict is Verdict.HOLD
+    assert not hasattr(view, "reasons")
+
+
+def test_check_is_deterministic(policy: Policy, dataset: Dataset) -> None:
+    released = result(cell("A", EVEN), cell("B", people(70, 10, 10, 10)))
+    assert check(released, policy, dataset) == check(released, policy, dataset)
