@@ -12,6 +12,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 filterwarnings = ["error"]
+markers = ["known_limitation: passes with the wrong answer, see SPEC.md"]
 
 [tool.ruff]
 line-length = 88
