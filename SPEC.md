@@ -61,8 +61,9 @@ Pure function, no I/O, no network. Plain dataclasses; type hints throughout.
   type the `Dataset` declares and every type present in the cell's contributions.
 - **By statistic** — *count*: each id's part is what it adds to the count (1 per person when
   counting people; lines per person when counting rows, and `n` is still distinct people).
-  *sum, mean*: both rules; for a mean, on the sum behind it. *max, min*: not supported, since
-  each is one id's value.
+  *sum, mean*: both rules; for a mean, on the sum behind it. A mean is per person: the
+  cell's sum divided by its distinct people, so someone on two projects counts once.
+  *max, min*: not supported, since each is one id's value.
 - **Profit per project** — profit = revenue − the sum of cost. The contributions are each
   person's cost; revenue belongs to the project and to no protected entity. If customers or
   funders become protected entities, revenue attributes to them.
