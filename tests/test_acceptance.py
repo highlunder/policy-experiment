@@ -151,6 +151,12 @@ def test_5_average_is_held_where_one_person_has_seventy_percent(table: Table) ->
     assert decision.verdict is Verdict.HOLD
     assert fired(result, decision, "unit") == {(DOMINANCE, DOMINANT_UNIT)}
 
+    expected = {}
+    for unit in units:
+        rows = [row for row in table.rows if row.unit == unit]
+        expected[unit] = total_hours(rows) / len({row.person_id for row in rows})
+    assert values(result, "unit") == pytest.approx(expected)
+
 
 @pytest.mark.known_limitation
 def test_6_differencing_is_not_caught(table: Table) -> None:
