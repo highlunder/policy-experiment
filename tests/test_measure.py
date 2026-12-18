@@ -15,6 +15,8 @@ from policy_engine.data import (
     ONE_PERSON_PROJECT,
     PEOPLE_PER_NORMAL_UNIT,
     TWO_PERSON_UNIT,
+    HoursRow,
+    Table,
     generate,
 )
 from policy_engine.measure import Request, measure
@@ -147,3 +149,47 @@ def test_bad_requests_and_declarations_are_refused(
 ) -> None:
     with pytest.raises(ValueError):
         measure(TABLE, dataset, request_)
+
+
+def test_profit_with_a_month_filter_is_refused() -> None:
+    """Revenue is for the whole year; months of cost against it is not profit."""
+    with pytest.raises(ValueError, match="profit"):
+        measure(TABLE, PEOPLE, Request(("project_id",), "profit", "sum", months=(1,)))
+
+
+@pytest.mark.parametrize("months", [(), (0,), (13,), ("1",), (True,), [1, 2]])
+def test_bad_month_filters_are_refused(months: object) -> None:
+    """An empty or impossible filter must not become an empty, SAFE result."""
+    with pytest.raises(ValueError, match="months"):
+        measure(TABLE, PEOPLE, Request(("unit",), "hours", "sum", months=months))  # type: ignore[arg-type]
+
+
+def test_grouping_by_a_value_column_is_refused() -> None:
+    """Group keys name units, projects, months or people, never values."""
+    with pytest.raises(ValueError, match="group_by"):
+        measure(TABLE, PEOPLE, Request(("hours",), "hours", "sum"))
+
+
+@pytest.mark.parametrize("measure_", ["hours", "cost"])
+def test_a_row_for_an_unknown_person_is_refused_without_the_id(measure_: str) -> None:
+    ghost = "p-ghost-99"
+    rows = (*TABLE.rows, HoursRow(ghost, "U-alpha", "P-01", 1, 3.0))
+    with pytest.raises(ValueError) as caught:
+        measure(
+            Table(TABLE.people, TABLE.projects, rows),
+            PEOPLE,
+            Request(("unit",), measure_, "sum"),
+        )
+    assert ghost not in str(caught.value)
+
+
+def test_a_row_for_an_unknown_project_is_refused_without_the_id() -> None:
+    ghost = "P-ghost"
+    rows = (*TABLE.rows, HoursRow("p-alpha-01", "U-alpha", ghost, 1, 3.0))
+    with pytest.raises(ValueError) as caught:
+        measure(
+            Table(TABLE.people, TABLE.projects, rows),
+            PEOPLE,
+            Request(("unit",), "hours", "sum"),
+        )
+    assert ghost not in str(caught.value)
