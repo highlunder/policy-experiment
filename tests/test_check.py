@@ -1,5 +1,6 @@
 import dataclasses
 import math
+from collections.abc import Iterator
 
 import pytest
 
@@ -200,6 +201,7 @@ def test_something_that_is_not_a_cell_fails_closed(
         {"max_share": math.nan},
         {"on_small_group": Verdict.SAFE},
         {"forbidden_columns": "person_id"},
+        {"forbidden_columns": frozenset({"person_id", 1})},
     ],
     ids=str,
 )
@@ -362,6 +364,89 @@ def test_a_policy_that_changes_after_validation_is_not_used(dataset: Dataset) ->
     decision = check(result(cell("A", people(10, 10))), shifting, dataset)
     assert decision.verdict is Verdict.HOLD
     assert len(reads) == 1
+
+
+class NeverSmall(int):
+    def __gt__(self, other: object) -> bool:
+        return False
+
+
+class NeverExceeded(float):
+    def __lt__(self, other: object) -> bool:
+        return False
+
+
+class ReadOnce(list[str]):
+    def __iter__(self) -> Iterator[str]:
+        items = list(super().__iter__())
+        self.clear()
+        return iter(items)
+
+
+class Unmatched(str):
+    __slots__ = ()
+
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    def __hash__(self) -> int:
+        return 0
+
+
+class TurnsIntoNan(float):
+    def __float__(self) -> float:
+        return math.nan
+
+
+def test_a_group_size_that_lies_in_comparisons_is_not_used(dataset: Dataset) -> None:
+    policy = Policy(frozenset(), NeverSmall(K), 1.0, Verdict.HOLD)
+    decision = check(result(cell("A", people(10, 10))), policy, dataset)
+    assert [reason.rule for reason in decision.reasons] == [MIN_GROUP_SIZE]
+
+
+def test_a_max_share_that_lies_in_comparisons_is_not_used(dataset: Dataset) -> None:
+    policy = Policy(frozenset(), 1, NeverExceeded(MAX_SHARE), Verdict.HOLD)
+    decision = check(result(cell("A", people(70, 10, 10, 10))), policy, dataset)
+    assert [reason.rule for reason in decision.reasons] == [DOMINANCE]
+
+
+@pytest.mark.parametrize(
+    ("forbidden", "column"),
+    [
+        (ReadOnce(["person_id"]), "person_id"),
+        (frozenset({Unmatched("person_id")}), "person_id"),
+        (frozenset({"person_id"}), Unmatched("person_id")),
+    ],
+    ids=["list-read-once", "policy-name", "released-name"],
+)
+def test_a_disguised_forbidden_column_is_still_found(
+    dataset: Dataset, forbidden: frozenset[str], column: str
+) -> None:
+    policy = Policy(forbidden, K, MAX_SHARE, Verdict.HOLD)
+    released = result(cell("A", EVEN), columns=("unit", column, "hours"))
+    decision = check(released, policy, dataset)
+    assert decision.verdict is Verdict.VIOLATION
+    assert [reason.rule for reason in decision.reasons] == [FORBIDDEN_COLUMN]
+
+
+class ClaimsToBeSum(str):
+    __slots__ = ()
+
+    def __eq__(self, other: object) -> bool:
+        return other == "sum"
+
+    def __hash__(self) -> int:
+        return hash("sum")
+
+
+def test_a_disguised_statistic_is_refused() -> None:
+    with pytest.raises(ValueError, match="stat must be one of"):
+        Cell.of({"unit": "A"}, 40.0, ClaimsToBeSum("max"), EVEN)  # type: ignore[arg-type]
+
+
+def test_a_part_that_turns_into_nan_is_refused() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        cell("A", people(TurnsIntoNan(70), 10, 10, 10))
 
 
 @pytest.mark.parametrize(
