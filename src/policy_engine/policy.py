@@ -36,12 +36,15 @@ def policy_problems(policy: object) -> tuple[str, ...]:
     return tuple(problems)
 
 
-def dataset_problems(dataset: object) -> tuple[str, ...]:
-    """Rebuild the declaration, so its invariants hold even if it was changed."""
+def rebuilt_dataset(dataset: object) -> Dataset | str:
+    """Rebuild the declaration, so its invariants hold even if it was changed.
+
+    The rules must use the returned copy: the caller's object can answer
+    differently from what was validated.
+    """
     if not isinstance(dataset, Dataset):
-        return (f"not a Dataset: {type(dataset).__name__}",)
+        return f"not a Dataset: {type(dataset).__name__}"
     try:
-        Dataset(name=dataset.name, protected_entities=dataset.protected_entities)
+        return Dataset(name=dataset.name, protected_entities=dataset.protected_entities)
     except (TypeError, ValueError) as error:
-        return (f"invalid dataset: {error}",)
-    return ()
+        return f"invalid dataset: {error}"

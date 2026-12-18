@@ -1,6 +1,6 @@
 """check(): the rules of SPEC.md, in order. A pure function."""
 
-from policy_engine.policy import dataset_problems, policy_problems
+from policy_engine.policy import policy_problems, rebuilt_dataset
 from policy_engine.types import Cell, Dataset, Decision, Policy, Reason, Result, Verdict
 
 FORBIDDEN_COLUMN = "forbidden_column"
@@ -12,11 +12,14 @@ _RULE_ORDER = {FORBIDDEN_COLUMN: 1, FAIL_CLOSED: 2, MIN_GROUP_SIZE: 3, DOMINANCE
 
 
 def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
-    problems = [*policy_problems(policy), *dataset_problems(dataset)]
+    problems = list(policy_problems(policy))
+    declaration = rebuilt_dataset(dataset)
+    if isinstance(declaration, str):
+        problems.append(declaration)
     rebuilt = _rebuilt_result(result)
     if isinstance(rebuilt, str):
         problems.append(rebuilt)
-    if problems or isinstance(rebuilt, str):
+    if problems or isinstance(declaration, str) or isinstance(rebuilt, str):
         return Decision(
             Verdict.VIOLATION,
             tuple(
@@ -29,7 +32,7 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
         Reason(FORBIDDEN_COLUMN, None, Verdict.VIOLATION, f"column {column!r}")
         for column in sorted(set(rebuilt.columns) & set(policy.forbidden_columns))
     ]
-    declared = dataset.entity_types()
+    declared = declaration.entity_types()
     for row, cell in enumerate(rebuilt.cells):
         checked = _validated(cell, declared)
         if isinstance(checked, str):

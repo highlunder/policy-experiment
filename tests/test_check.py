@@ -318,6 +318,35 @@ def test_a_tampered_dataset_fails_closed(policy: Policy, dataset: Dataset) -> No
     assert "duplicate" in decision.reasons[0].detail
 
 
+def two_entities() -> Dataset:
+    return Dataset.of("hours", {"person": "person_id", "customer": "customer_id"})
+
+
+def test_a_dataset_that_hides_its_entities_fails_closed(policy: Policy) -> None:
+    """The rules must use the rebuilt declaration, not the caller's object."""
+
+    class Lying(Dataset):
+        def entity_types(self) -> frozenset[str]:
+            return frozenset()
+
+    lying = Lying.of("hours", dict(two_entities().protected_entities))
+    decision = check(result(cell("A", EVEN)), policy, lying)
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FAIL_CLOSED, 0)
+    assert "customer" in reason.detail
+
+
+def test_a_dataset_that_can_be_read_only_once_fails_closed(policy: Policy) -> None:
+    once = two_entities()
+    object.__setattr__(once, "protected_entities", iter(once.protected_entities))
+    decision = check(result(cell("A", EVEN)), policy, once)
+    assert decision.verdict is Verdict.VIOLATION
+    [reason] = decision.reasons
+    assert (reason.rule, reason.row) == (FAIL_CLOSED, 0)
+    assert "customer" in reason.detail
+
+
 @pytest.mark.parametrize(
     "contributions",
     [
