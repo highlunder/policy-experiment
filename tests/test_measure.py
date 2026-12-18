@@ -193,3 +193,33 @@ def test_a_row_for_an_unknown_project_is_refused_without_the_id() -> None:
             Request(("unit",), "hours", "sum"),
         )
     assert ghost not in str(caught.value)
+
+
+def test_a_month_filter_takes_exactly_the_chosen_months() -> None:
+    """Not every month up to the last one chosen."""
+    result = measure(
+        TABLE, PEOPLE, Request(("unit", "month"), "hours", "sum", months=(1, 3))
+    )
+    assert {dict(c.key)["month"] for c in result.cells} == {"01", "03"}
+
+
+def test_cells_come_in_group_by_order_without_duplicates() -> None:
+    """Rows are ordered by the group-by columns, in the order the request names."""
+    group_by = ("project_id", "month")
+    result = measure(TABLE, PEOPLE, Request(group_by, "cost", "sum"))
+    keys = [tuple(dict(c.key)[column] for column in group_by) for c in result.cells]
+    assert keys == sorted(keys)
+    assert len(keys) == len(set(keys))
+
+
+def test_cost_mean_is_the_cost_sum_over_the_rows() -> None:
+    """Mean over rows, as the module defines it today; SPEC.md may move it."""
+    total = cell(
+        measure(TABLE, PEOPLE, Request(("unit",), "cost", "sum")), unit=TWO_PERSON_UNIT
+    )
+    mean = cell(
+        measure(TABLE, PEOPLE, Request(("unit",), "cost", "mean")), unit=TWO_PERSON_UNIT
+    )
+    rows = [r for r in TABLE.rows if r.unit == TWO_PERSON_UNIT]
+    assert mean.value == pytest.approx(total.value / len(rows))
+    assert mean.value != total.value
