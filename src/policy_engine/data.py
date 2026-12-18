@@ -132,7 +132,7 @@ def generate(seed: int = 0) -> Table:
                         _hours(rng, 12, 30),
                     )
                 )
-        # 70 % of the unit's month is 7/3 of what the other four logged.
+        # 70 % of the unit's month is 7/3 of what the rest of the unit logged.
         rows.append(
             HoursRow(
                 DOMINANT_PERSON,
