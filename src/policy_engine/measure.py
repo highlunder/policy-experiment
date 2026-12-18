@@ -7,8 +7,11 @@ takes ``n`` or a share from the analysis (SPEC.md, "Who provides what").
 
 Measures over the hours table:
 
-- ``hours``: a row's hours; ``sum`` or ``mean`` (mean over rows).
+- ``hours``: a row's hours; ``sum`` or ``mean``.
 - ``cost``: hours times the person's rate; ``sum`` or ``mean``.
+- a ``mean`` divides the cell's sum by its distinct people (SPEC.md, "n and
+  the shares"), so someone on two projects counts once and the denominator
+  is the ``n`` the rules see. A row is a person, project and month.
 - ``profit``: per project and for the whole year only; revenue minus the
   cost in the cell. Revenue has no months, so a month filter is refused
   rather than reported as a partial profit. The contributions are each
@@ -151,7 +154,7 @@ def measure(table: Table, dataset: Dataset, request: Request) -> Result:
         elif request.measure == "profit":
             value = revenue[dict(key)["project_id"]] - total
         elif request.stat == "mean":
-            value = total / len(rows)
+            value = total / len({row.person_id for row in rows})
         else:
             value = total
         cells.append(

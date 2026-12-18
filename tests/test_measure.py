@@ -14,6 +14,7 @@ from policy_engine.data import (
     MID_YEAR_JOINER,
     ONE_PERSON_PROJECT,
     PEOPLE_PER_NORMAL_UNIT,
+    SOLO_PERSON,
     TWO_PERSON_UNIT,
     HoursRow,
     Table,
@@ -23,6 +24,7 @@ from policy_engine.measure import Request, measure
 from policy_engine.types import Cell, Dataset, Result
 
 TABLE = generate(0)
+SOLO_PERSON_UNIT = next(p.unit for p in TABLE.people if p.person_id == SOLO_PERSON)
 PEOPLE = Dataset.of("hours", {"person": "person_id"})
 
 
@@ -81,7 +83,9 @@ def test_dominant_person_has_seventy_percent_of_sum_and_mean() -> None:
     mean = cell(
         measure(TABLE, PEOPLE, Request(("unit",), "hours", "mean")), unit=DOMINANT_UNIT
     )
-    assert mean.value == pytest.approx(sum(r.hours for r in rows) / len(rows))
+    people = len({r.person_id for r in rows})
+    assert mean.value == pytest.approx(sum(r.hours for r in rows) / people)
+    assert people < len(rows)
 
 
 def test_jan_jun_and_jan_jul_totals_differ_by_the_joiner() -> None:
@@ -212,14 +216,14 @@ def test_cells_come_in_group_by_order_without_duplicates() -> None:
     assert len(keys) == len(set(keys))
 
 
-def test_cost_mean_is_the_cost_sum_over_the_rows() -> None:
-    """Mean over rows, as the module defines it today; SPEC.md may move it."""
-    total = cell(
-        measure(TABLE, PEOPLE, Request(("unit",), "cost", "sum")), unit=TWO_PERSON_UNIT
-    )
-    mean = cell(
-        measure(TABLE, PEOPLE, Request(("unit",), "cost", "mean")), unit=TWO_PERSON_UNIT
-    )
-    rows = [r for r in TABLE.rows if r.unit == TWO_PERSON_UNIT]
-    assert mean.value == pytest.approx(total.value / len(rows))
+def test_cost_mean_is_the_cost_sum_over_the_people() -> None:
+    """A mean is per person (SPEC.md): someone on two projects counts once."""
+    unit = SOLO_PERSON_UNIT
+    total = cell(measure(TABLE, PEOPLE, Request(("unit",), "cost", "sum")), unit=unit)
+    mean = cell(measure(TABLE, PEOPLE, Request(("unit",), "cost", "mean")), unit=unit)
+    rows = [r for r in TABLE.rows if r.unit == unit]
+    people = {r.person_id for r in rows}
+    assert len(rows) > len(people)  # the solo person logs two rows a month
+    assert mean.value == pytest.approx(total.value / len(people))
+    assert mean.value == pytest.approx(total.value / mean.n("person"))
     assert mean.value != total.value
