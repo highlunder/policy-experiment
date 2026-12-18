@@ -1,0 +1,29 @@
+name: Review gate (advisory)
+
+# GitHub Free cannot protect main on a private repository, so this check
+# cannot block a merge. It shows, on every pull request, whether the current
+# head has an approval from someone other than the author: red on open and
+# after every push, green once the partner approves that exact head.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  approved-on-head:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Approval on the exact head by someone other than the author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: bash .github/scripts/approved-on-head.sh "$REPO" "$NUMBER"

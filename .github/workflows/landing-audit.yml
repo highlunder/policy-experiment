@@ -1,0 +1,30 @@
+name: Landing audit
+
+# Runs after every push to main. Finds the pull request that landed, checks
+# that it was approved on its exact head by someone other than its author and
+# landed by that someone, and opens one labelled issue if not, or if the push
+# bypassed pull requests altogether. Detection, since GitHub Free cannot
+# protect main on a private repository.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the landing against the card
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PUSHER: ${{ github.actor }}
+        run: bash .github/scripts/landing-audit.sh "$REPO" "$SHA" "$PUSHER"
