@@ -1,6 +1,6 @@
 """check(): the rules of SPEC.md, in order. A pure function."""
 
-from policy_engine.policy import policy_problems, rebuilt_dataset
+from policy_engine.policy import rebuilt_dataset, validated_policy
 from policy_engine.types import Cell, Dataset, Decision, Policy, Reason, Result, Verdict
 
 FORBIDDEN_COLUMN = "forbidden_column"
@@ -12,14 +12,21 @@ _RULE_ORDER = {FORBIDDEN_COLUMN: 1, FAIL_CLOSED: 2, MIN_GROUP_SIZE: 3, DOMINANCE
 
 
 def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
-    problems = list(policy_problems(policy))
+    problems: list[str] = []
+    checked_policy = validated_policy(policy)
+    if isinstance(checked_policy, tuple):
+        problems.extend(checked_policy)
     declaration = rebuilt_dataset(dataset)
     if isinstance(declaration, str):
         problems.append(declaration)
     rebuilt = _rebuilt_result(result)
     if isinstance(rebuilt, str):
         problems.append(rebuilt)
-    if problems or isinstance(declaration, str) or isinstance(rebuilt, str):
+    if (
+        isinstance(checked_policy, tuple)
+        or isinstance(declaration, str)
+        or isinstance(rebuilt, str)
+    ):
         return Decision(
             Verdict.VIOLATION,
             tuple(
@@ -30,7 +37,9 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
 
     reasons = [
         Reason(FORBIDDEN_COLUMN, None, Verdict.VIOLATION, f"column {column!r}")
-        for column in sorted(set(rebuilt.columns) & set(policy.forbidden_columns))
+        for column in sorted(
+            set(rebuilt.columns) & set(checked_policy.forbidden_columns)
+        )
     ]
     declared = declaration.entity_types()
     for row, cell in enumerate(rebuilt.cells):
@@ -38,7 +47,7 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision:
         if isinstance(checked, str):
             reasons.append(Reason(FAIL_CLOSED, row, Verdict.VIOLATION, checked))
         else:
-            reasons.extend(_threshold_reasons(row, checked, policy, declared))
+            reasons.extend(_threshold_reasons(row, checked, checked_policy, declared))
     reasons.sort(key=lambda r: (_RULE_ORDER[r.rule], -1 if r.row is None else r.row))
     verdict = max((reason.verdict for reason in reasons), default=Verdict.SAFE)
     return Decision(verdict, tuple(reasons))

@@ -347,6 +347,23 @@ def test_a_dataset_that_can_be_read_only_once_fails_closed(policy: Policy) -> No
     assert "customer" in reason.detail
 
 
+def test_a_policy_that_changes_after_validation_is_not_used(dataset: Dataset) -> None:
+    """Each field is read once, so what was validated is what the rules use."""
+    reads: list[str] = []
+
+    class Shifting(Policy):
+        def __getattribute__(self, name: str) -> object:
+            if name == "min_group_size":
+                reads.append(name)
+                return K if len(reads) == 1 else 0
+            return super().__getattribute__(name)
+
+    shifting = Shifting(frozenset(), K, 1.0, Verdict.HOLD)
+    decision = check(result(cell("A", people(10, 10))), shifting, dataset)
+    assert decision.verdict is Verdict.HOLD
+    assert len(reads) == 1
+
+
 @pytest.mark.parametrize(
     "contributions",
     [
