@@ -10,18 +10,26 @@ Stat = Literal["count", "sum", "mean"]
 STATS: frozenset[str] = frozenset(get_args(Stat))
 
 
+# Messages name the field and the type, never the value: they can end up in
+# a Reason, and a value here may be a contributor's id or part.
+#
+# Both return plain builtins: a subclass can answer comparisons falsely, so
+# it must not reach the rules.
+
+
 def _finite(number: object, what: str) -> float:
     if isinstance(number, bool) or not isinstance(number, int | float):
-        raise TypeError(f"{what} must be a number, got {number!r}")
-    if not math.isfinite(number):
-        raise ValueError(f"{what} must be finite, got {number!r}")
-    return float(number)
+        raise TypeError(f"{what} must be a number, got {type(number).__name__}")
+    plain = float(number)
+    if not math.isfinite(plain):
+        raise ValueError(f"{what} must be finite")
+    return plain
 
 
 def _text(item: object, what: str) -> str:
     if not isinstance(item, str):
-        raise TypeError(f"{what} must be a string, got {item!r}")
-    return item
+        raise TypeError(f"{what} must be a string, got {type(item).__name__}")
+    return str.__str__(item)  # str(item) would call an overridden __str__
 
 
 def _pairs(items: Iterable[tuple[str, str]], what: str) -> tuple[tuple[str, str], ...]:
@@ -49,8 +57,9 @@ class Cell:
 
     def __post_init__(self) -> None:
         """Normalise to sorted tuples and refuse what would make a check fail open."""
-        if self.stat not in STATS:
-            raise ValueError(f"stat must be one of {sorted(STATS)}, got {self.stat!r}")
+        stat = _text(self.stat, "stat")
+        if stat not in STATS:
+            raise ValueError(f"stat must be one of {sorted(STATS)}")
         contributions = tuple(
             sorted(
                 (
@@ -66,6 +75,7 @@ class Cell:
             raise ValueError("duplicate (entity type, id) in contributions")
         object.__setattr__(self, "key", _pairs(self.key, "key"))
         object.__setattr__(self, "value", _finite(self.value, "value"))
+        object.__setattr__(self, "stat", stat)
         object.__setattr__(self, "contributions", contributions)
 
     @classmethod
@@ -105,6 +115,16 @@ class Result:
     columns: tuple[str, ...]
     cells: tuple[Cell, ...]
 
+    def __post_init__(self) -> None:
+        """A string is iterable: left alone, rule 1 would see single letters."""
+        if isinstance(self.columns, str):
+            raise TypeError("columns must be a sequence of names, not one string")
+        columns = tuple(_text(column, "column") for column in self.columns)
+        if len(columns) != len(set(columns)):
+            raise ValueError(f"duplicate column in {columns}")
+        object.__setattr__(self, "columns", columns)
+        object.__setattr__(self, "cells", tuple(self.cells))
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -136,8 +156,11 @@ class Dataset:
 
 @dataclass(frozen=True)
 class Reason:
+    """Why a rule fired. row is the cell's index, or None for the whole result."""
+
     rule: str
-    row: int
+    row: int | None
+    verdict: Verdict
     detail: str
 
 

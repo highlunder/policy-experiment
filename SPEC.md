@@ -44,7 +44,8 @@ def check(result: Result, policy: Policy, dataset: Dataset) -> Decision
 - **`Policy`** — `forbidden_columns`, `min_group_size` (k), `max_share`, `on_small_group`
   (`HOLD` or `VIOLATION`). One k and one `max_share` for all entity types.
 - **`Dataset`** — the protected entity types and their id columns, e.g. person → `person_id`.
-- **`Decision`** — the verdict and one reason per rule that fired, naming the row. **Two
+- **`Decision`** — the verdict and one reason per rule that fired, each with its own verdict
+  and naming the row (or the whole result, for forbidden columns and an invalid setup). **Two
   views:** the data owner sees verdict and reasons; the analyst sees the verdict, and the
   values only when it is `SAFE`. Reasons naming rows never reach the analyst: they are an
   oracle to probe with.

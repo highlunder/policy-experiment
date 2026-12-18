@@ -75,7 +75,9 @@ def test_dataset_of_normalises_and_lists_entity_types() -> None:
 
 
 def test_analyst_view_carries_no_reasons() -> None:
-    decision = Decision(Verdict.HOLD, (Reason("dominance", 3, "share 0.70 > 0.50"),))
+    decision = Decision(
+        Verdict.HOLD, (Reason("dominance", 3, Verdict.HOLD, "share 0.70 > 0.50"),)
+    )
     view = decision.for_analyst()
     assert view.verdict is Verdict.HOLD
     assert [field.name for field in dataclasses.fields(view)] == ["verdict"]
